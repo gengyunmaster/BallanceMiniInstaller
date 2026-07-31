@@ -1,0 +1,40 @@
+name: Release
+
+# Manual release pipeline. The repo contains NO game files, so the game .7z
+# must be supplied as a URL (host it yourself, e.g. a private file share).
+# Alternatively, build locally and attach with:
+#   gh release create <tag> BallanceSetup.exe SHA256.txt
+
+on:
+  workflow_dispatch:
+    inputs:
+      game_7z_url:
+        description: "URL of the game .7z (not stored in this repo)"
+        required: true
+      tag:
+        description: "Release tag (e.g. v1.0.0)"
+        required: true
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch toolchain
+        run: ./fetch_tools.sh
+
+      - name: Download game package
+        run: curl -fSL --retry 3 -o Ballance.7z "${{ inputs.game_7z_url }}"
+
+      - name: Build installer
+        run: ./build_installer.sh Ballance.7z BallanceSetup.exe
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${{ inputs.tag }}" BallanceSetup.exe SHA256.txt \
+            --title "BallanceSetup ${{ inputs.tag }}" --generate-notes

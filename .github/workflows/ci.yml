@@ -1,0 +1,24 @@
+name: CI
+
+on: [push, pull_request]
+
+jobs:
+  build-synthetic:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch toolchain
+        run: ./fetch_tools.sh
+
+      - name: Generate synthetic game package
+        run: ./tests/make_synthetic_game.sh
+
+      - name: Build installer
+        run: ./build_installer.sh tests/synthetic_game.7z BallanceSetup.exe
+
+      - name: Sanity-check product
+        run: |
+          ./7zz l BallanceSetup.exe | grep -q "install.bat"
+          ./7zz l BallanceSetup.exe | grep -q "run.vbs"
+          echo "Product OK: $(stat -c %s BallanceSetup.exe) bytes"

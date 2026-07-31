@@ -1,0 +1,19 @@
+# ---- Game data & build products (NEVER commit) ----
+*.7z
+BallanceSetup.exe
+SHA256.txt
+build/
+__pycache__/
+
+# ---- Downloaded toolchain (run ./fetch_tools.sh instead) ----
+/7zz
+/ffmpeg
+/libwebp-*/
+tools/win/*.exe
+tools/sfx/7zSD.sfx
+tools/sfx/7zSD.sfx.orig
+
+# ---- Download archives ----
+*.tar.xz
+*.tar.gz
+*.zip
