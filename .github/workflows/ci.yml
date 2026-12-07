@@ -6,7 +6,12 @@ jobs:
   build-synthetic:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
+
+      - name: Static checks
+        run: |
+          bash -n fetch_tools.sh build_installer.sh tests/make_synthetic_game.sh
+          python3 -m py_compile patch_sfx_manifest.py verify_replay.py
 
       - name: Fetch toolchain
         run: ./fetch_tools.sh
@@ -17,8 +22,19 @@ jobs:
       - name: Build installer
         run: ./build_installer.sh tests/synthetic_game.7z BallanceSetup.exe
 
+      - name: Check reproducible build
+        run: |
+          cp BallanceSetup.exe BallanceSetup.first.exe
+          sleep 1
+          umask 077
+          JOBS=1 TZ=Pacific/Honolulu ./build_installer.sh tests/synthetic_game.7z BallanceSetup.exe
+          cmp BallanceSetup.first.exe BallanceSetup.exe
+          rm BallanceSetup.first.exe
+          sha256sum -c SHA256.txt
+
       - name: Sanity-check product
         run: |
-          ./7zz l BallanceSetup.exe | grep -q "install.bat"
-          ./7zz l BallanceSetup.exe | grep -q "run.vbs"
+          ./7zz l BallanceSetup.exe > build/archive-list.txt
+          grep -q "install.bat" build/archive-list.txt
+          grep -q "run.vbs" build/archive-list.txt
           echo "Product OK: $(stat -c %s BallanceSetup.exe) bytes"

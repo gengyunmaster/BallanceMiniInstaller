@@ -1,7 +1,9 @@
 # Ballance Mini-Installer Builder
 
-Pack a ~900 MB Ballance game/modpack into a **~20 MB single-file Windows
-installer** (`BallanceSetup.exe`) — one command, fully offline on Linux.
+Pack a Ballance game/modpack into a **single-file Windows installer**
+(`BallanceSetup.exe`) — one command, fully offline on Linux after fetching the
+build tools. The current real-game test build turns a **78.6 MB** source
+archive (236.0 MB unpacked) into a **24.8 MB** installer.
 
 The technique is reverse-engineered from the original 2005 Ballance installer
 (15 MB → 130 MB game): **lossy pre-encoding + install-time transcode**, not a
@@ -14,6 +16,7 @@ codecs (WebP + Vorbis + LZMA2) and wraps it in a silent, polished installer.
 
 **Contents**: [The Original Trick](#the-original-trick-reverse-engineering-the-15-mb-installer) ·
 [How It Works](#how-it-works) · [Quick Start](#quick-start) ·
+[Reproducible Builds](#reproducible-builds) ·
 [Installer UX](#the-installer-ux-what-players-see) · [Tunables](#tunables) ·
 [Self-check](#self-check-s8) · [CI](#ci--releases) ·
 [Troubleshooting](#troubleshooting--lessons-learned) ·
@@ -122,14 +125,22 @@ Everything else (NMO/DLL/EXE/AVI/...)   │  LZMA2  ├─ run.vbs (hidden) driv
   are truncated to their declared `bfSize` before encoding — ffmpeg would
   otherwise try to decode the junk as extra frames and fail
 
-Measured on a 877 MB modpack: **23.6 MB** installer. On a 130 MB vanilla
-pack: **18.0 MB** (skies shrink from 743 MB to 0.6 MB at 512 px/q85; a 1024 px
-install is still 2× the vanilla 512 px resolution).
+Current real-game measurements using the default settings (1024 px, WebP
+q85/m6, Vorbis q4):
+
+| Item | File count | Size in bytes |
+|---|---:|---:|
+| Input `Ballance.7z` | — | 78,584,811 |
+| Unpacked source game | 396 | 236,006,457 |
+| Source BMPs → generated WebPs | 137 | 101,832,274 → 675,904 |
+| Source WAVs → generated OGGs | 62 | 54,708,854 → 4,888,714 |
+| Packed `payload.7z` | — | 24,673,048 |
+| Final `BallanceSetup.exe` | — | 24,802,726 (23.7 MiB) |
 
 ## Quick Start
 
 ```bash
-# 1. Download the toolchain once (official sources, ~120 MB)
+# 1. Download the toolchain once (official sources, about 80 MiB)
 ./fetch_tools.sh
 
 # 2. Package YOUR game as a .7z (see "Game package requirements" below)
@@ -138,15 +149,19 @@ install is still 2× the vanilla 512 px resolution).
 ./build_installer.sh Ballance.7z BallanceSetup.exe
 ```
 
+To refresh an existing toolchain after dependency updates, run
+`FORCE=1 ./fetch_tools.sh`.
+
 ### Game package requirements
 
-The `.7z` must contain the game root (a directory with `Textures/` and
-`Sounds/` — auto-detected) with everything the installed game should have.
-The build then:
+The `.7z` must contain exactly one game root (a directory with `Textures/`
+and `Sounds/` — auto-detected) with everything the installed game should have.
+Existing `.webp` and `.ogg` files are rejected because these extensions are
+reserved for the install-time transcode. The build then:
 
 - converts every `.bmp` → `.webp` (downscaling anything over `IMG_SCALE` px),
 - converts every `.wav` → `.ogg` (Vorbis q4),
-- deletes `VC_redist.*.exe` if present,
+- deletes `VC_redist.*.exe` at any depth, case-insensitively,
 - keeps everything else byte-identical,
 - verifies the result by replaying the install and diffing against the source
   (see [Self-check](#self-check-s8)).
@@ -154,6 +169,40 @@ The build then:
 Example (using the vanilla game): pack your `Ballance/` folder as
 `Ballance.7z`, then `./build_installer.sh` (defaults: input `Ballance.7z`,
 output `BallanceSetup.exe`).
+
+## Reproducible Builds
+
+On supported **x86-64 Linux** systems, the same repository revision, pinned
+toolchain and `Ballance.7z` produce a byte-identical `BallanceSetup.exe`.
+Build time, timezone, locale, umask, filesystem traversal order and `JOBS`
+parallelism do not affect the product.
+
+The build enforces this by:
+
+- verifying every build/packaging tool against `toolchain.sha256` (a mismatch
+  stops the build; run `FORCE=1 ./fetch_tools.sh` to restore the pinned tools),
+- using FFmpeg bit-exact encoding and CPU-independent WebP encoding,
+- normalizing payload mtimes to 2000-01-01 UTC and sorting the archive file
+  list with the C locale,
+- using one 7-Zip compression thread (`JOBS` still controls parallel media
+  transcoding and verification).
+
+Changing the source scripts, quality settings or toolchain can intentionally
+change the output. Other CPU architectures need their own pinned toolchain;
+the downloaded binaries currently target x86-64 Linux.
+
+To verify an existing build, rebuild the same input and compare the files:
+
+```bash
+cp BallanceSetup.exe BallanceSetup.first.exe
+JOBS=1 ./build_installer.sh Ballance.7z BallanceSetup.exe
+cmp BallanceSetup.first.exe BallanceSetup.exe
+rm BallanceSetup.first.exe
+sha256sum -c SHA256.txt
+```
+
+CI performs this double-build comparison on the synthetic game using different
+build times, timezone inputs, umasks and parallelism settings.
 
 ## The Installer UX (what players see)
 
@@ -164,8 +213,8 @@ output `BallanceSetup.exe`).
    (auto-created, auto-overwrite), textures decoded to BMP, sounds to WAV,
    with per-step exit-code checks and decoded-file-count assertions.
 3. Success: a `Ballance` desktop shortcut (→ `Bin\Player.exe`, Start-in `Bin`),
-   an "Apps & Features" entry with a working uninstaller (HKCU, no admin),
-   temp files/decoders/scripts removed, silent exit.
+   an "Apps & Features" entry with a working uninstaller and installed-size
+   estimate (HKCU, no admin), temp files/decoders/scripts removed, silent exit.
 4. Failure only: a message box with the error code.
 
 The SFX stub carries an injected application manifest (`supportedOS`
@@ -179,9 +228,9 @@ At the top of `build_installer.sh`:
 | Variable | Default | Meaning |
 |---|---|---|
 | `IMG_SCALE` | `1024` | px; larger images are downscaled (aspect kept) |
-| `IMG_Q` | `85` | WebP quality 0–100 (`75` ≈ −15% size, visibly softer) |
+| `IMG_Q` | `85` | WebP quality 0–100; higher values improve quality and increase size |
 | `IMG_METHOD` | `6` | cwebp compression effort (6 = best ratio) |
-| `QAUDIO` | `4` | Vorbis quality (`6` ≈ +3 MB, more headroom) |
+| `QAUDIO` | `4` | Vorbis quality −1–10; higher values improve quality and increase size |
 
 ## Self-check (S8)
 
@@ -198,8 +247,9 @@ Every build replays the install on Linux and diffs against the source tree:
 
 - `.github/workflows/ci.yml` — on every push/PR: fetches the toolchain,
   generates a **synthetic game** (`tests/make_synthetic_game.sh`: big/small
-  BMPs, a junk-tailed BMP, multi-rate WAVs), builds the installer, and runs
-  the self-check. Keeps the pipeline regression-free.
+  BMPs, a junk-tailed BMP, multi-rate and silent WAVs, VC_redist cleanup),
+  builds the installer twice with full self-checks, and requires the two
+  products to be byte-identical.
 - `.github/workflows/release.yml` — manual `workflow_dispatch`: give it a URL
   to your game `.7z` (hosted by you — never in this repo) and a tag; it builds
   and publishes `BallanceSetup.exe` + `SHA256.txt` as a GitHub Release.
@@ -237,13 +287,13 @@ Everything below was learned the hard way on real machines:
 This project distributes **scripts only**. At setup time, `fetch_tools.sh`
 downloads these components from their official sources; their licenses apply:
 
-| Component | Source | License |
-|---|---|---|
-| 7-Zip (`7zz`, `7zSD.sfx`) | [7-zip.org](https://www.7-zip.org/) | LGPL |
-| libwebp (`cwebp`/`dwebp`) | [WebM project](https://storage.googleapis.com/downloads.webmproject.org/releases/webp/) | BSD |
-| ffmpeg | [johnvansickle.com](https://johnvansickle.com/ffmpeg/) | GPL |
-| OggDec | [rarewares.org](https://www.rarewares.org/ogg-oggdec.php) | GPL |
-| `7zSD.sfx` manifest patch | `patch_sfx_manifest.py` (this repo) | MIT (this project) |
+| Component | Version | Source | License |
+|---|---|---|---|
+| 7-Zip (`7zz`, `7zSD.sfx`) | 26.06 | [7-Zip releases](https://github.com/ip7z/7zip/releases/tag/26.06) | LGPL |
+| libwebp (`cwebp`/`dwebp`) | 1.6.0 | [WebM project](https://storage.googleapis.com/downloads.webmproject.org/releases/webp/) | BSD |
+| FFmpeg | 9.1 stable branch | [FFmpeg-Builds](https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/tag/autobuild-2026-12-06-12-40) | GPL |
+| OggDec | 1.10.1 | [rarewares.org](https://www.rarewares.org/ogg-oggdec.php) | GPL |
+| `7zSD.sfx` manifest patch | — | `patch_sfx_manifest.py` (this repo) | MIT (this project) |
 
 Format references: [REWise](https://codeberg.org/CYBERDEV/REWise),
 [Archive Team — Wise installer package](http://fileformats.archiveteam.org/wiki/Wise_installer_package).

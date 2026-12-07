@@ -14,7 +14,14 @@ Checks:
      Raw SNR is printed for reference only (lossy-codec noise is
      psychoacoustically shaped; raw SNR is not a valid quality gate).
 """
-import os, sys, hashlib, struct, math
+import hashlib
+import math
+import os
+import struct
+import sys
+
+if len(sys.argv) not in (3, 4):
+    sys.exit("Usage: python3 verify_replay.py <source_game_dir> <rebuilt_dir> [img_scale]")
 
 src, ver = sys.argv[1], sys.argv[2]
 SCALE = int(sys.argv[3]) if len(sys.argv) > 3 else 0
@@ -25,11 +32,14 @@ def index(root, skip):
         for f in fs:
             rel = os.path.relpath(os.path.join(r, f), root).replace(os.sep, "/").lower()
             if not skip(rel):
+                if rel in out:
+                    raise ValueError(f"case-insensitive path collision: {rel}")
                 out[rel] = os.path.join(r, f)
     return out
 
 def wav_parse(p):
-    d = open(p, "rb").read()
+    with open(p, "rb") as f:
+        d = f.read()
     if d[:4] != b"RIFF" or d[8:12] != b"WAVE":
         raise ValueError(p)
     rate = ch = bits = None
@@ -46,7 +56,8 @@ def wav_parse(p):
     raise ValueError(f"no data chunk: {p}")
 
 def bmp_info(p):
-    d = open(p, "rb").read(30)
+    with open(p, "rb") as f:
+        d = f.read(30)
     return (struct.unpack("<i", d[18:22])[0], struct.unpack("<i", d[22:26])[0],
             struct.unpack("<H", d[28:30])[0])
 
@@ -57,14 +68,24 @@ def expected_dims(w, h):
     f = SCALE / max(w, h)
     return max(1, int(round(w * f))), max(1, int(round(h * f)))
 
-sha1 = lambda p: hashlib.sha1(open(p, "rb").read()).hexdigest()
+def sha1(p):
+    h = hashlib.sha1()
+    with open(p, "rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
 is_bmp = lambda p: p.endswith(".bmp")
 is_wav = lambda p: p.endswith(".wav")
-is_vc  = lambda p: os.path.basename(p).startswith("vc_redist")
-is_aux = lambda p: p.startswith(("tools/", "install.bat", "run.vbs")) or p.endswith((".webp", ".ogg"))
+is_vc = lambda p: os.path.basename(p).startswith("vc_redist")
+is_aux = lambda p: (p.startswith(("tools/", "install.bat", "run.vbs"))
+                    or p.endswith((".webp", ".ogg")))
 
-src_map = index(src, lambda p: is_vc(p))
-ver_map = index(ver, lambda p: is_aux(p))
+try:
+    src_map = index(src, is_vc)
+    ver_map = index(ver, is_aux)
+except ValueError as e:
+    sys.exit(f"SELF-CHECK FAILED: {e}")
 
 same = bmp_ok = wav_ok = 0
 fails, warns, snrs = [], [], []
@@ -87,20 +108,29 @@ for rel, sp in sorted(src_map.items()):
         if (ra, ca, ba) != (rb, cb, bb):
             fails.append(f"WAV format mismatch {rel}: {(ra,ca,ba)} vs {(rb,cb,bb)}")
             continue
+        if ba != 16:
+            fails.append(f"WAV self-check only supports 16-bit PCM: {rel} has {ba}-bit")
+            continue
         dlen = abs(len(pa) - len(pb))
         if dlen > 16384:
             fails.append(f"WAV length delta too large {rel}: {len(pa)} vs {len(pb)}")
             continue
         n = min(len(pa), len(pb)) // 2
         sa = struct.unpack(f"<{n}h", pa[:n*2]); sb = struct.unpack(f"<{n}h", pb[:n*2])
-        ea = sum(x*x for x in sa) or 1
+        ea = sum(x*x for x in sa)
         eb = sum(x*x for x in sb)
-        ratio = eb / ea
-        if not (0.25 < ratio < 4.0):
-            fails.append(f"WAV energy anomaly {rel}: {ratio:.2f}x")
-            continue
-        pn = sum((x-y)**2 for x, y in zip(sa, sb)) or 1
-        snrs.append((10 * math.log10(ea / pn), rel))
+        if ea == 0 or eb == 0:
+            if ea != eb:
+                fails.append(f"WAV silence mismatch {rel}: source energy {ea}, rebuilt energy {eb}")
+                continue
+        else:
+            ratio = eb / ea
+            if not (0.25 < ratio < 4.0):
+                fails.append(f"WAV energy anomaly {rel}: {ratio:.2f}x")
+                continue
+        pn = sum((x-y)**2 for x, y in zip(sa, sb))
+        if ea and pn:
+            snrs.append((10 * math.log10(ea / pn), rel))
         if dlen:
             warns.append(f"{rel}: tail delta {dlen} bytes")
         wav_ok += 1

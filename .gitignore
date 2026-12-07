@@ -1,6 +1,10 @@
-# ---- Game data & build products (NEVER commit) ----
+# ---- Real game data (copyrighted; NEVER commit) ----
+/Ballance.7z
+/Ballance/
+
+# ---- Build products ----
 *.7z
-BallanceSetup.exe
+BallanceSetup*.exe
 SHA256.txt
 build/
 __pycache__/

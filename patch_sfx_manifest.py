@@ -9,8 +9,8 @@ supportedOS for Win7..Win11 opts out of PCA (documented behavior).
 How: parses all resources of the PE, re-serializes the .rsrc section with an
 added (RT_MANIFEST=24, name=1, lang=0) entry, writes it back over the last
 section (.rsrc, which ends at EOF), and fixes the section header and the
-resource data directory. CheckSum is already 0, SizeOfImage is unchanged
-(new vsize still fits the same SectionAlignment bucket).
+resource data directory. CheckSum is already 0; SizeOfImage is recomputed
+from the new virtual size.
 
 Usage: python3 patch_sfx_manifest.py <sfx_file>   (backs up to <sfx_file>.orig)
 """
@@ -41,9 +41,15 @@ def align(v, a):
 
 def parse_resources(d):
     """Return (resources, meta). resources: {(type,name,lang): bytes}."""
+    if len(d) < 0x40 or d[:2] != b"MZ":
+        sys.exit("not a DOS/PE executable")
     e_lfanew = struct.unpack_from("<I", d, 0x3C)[0]
+    if d[e_lfanew:e_lfanew + 4] != b"PE\0\0":
+        sys.exit("PE header not found")
     opt = e_lfanew + 24
-    rsrc_rva, rsrc_size = struct.unpack_from("<II", d, opt + 96 + 2 * 8)
+    if struct.unpack_from("<H", d, opt)[0] != 0x10B:
+        sys.exit("only PE32 executables are supported")
+    rsrc_rva, _ = struct.unpack_from("<II", d, opt + 96 + 2 * 8)
     nsec = struct.unpack_from("<H", d, e_lfanew + 6)[0]
     sec_off = opt + struct.unpack_from("<H", d, e_lfanew + 20)[0]
     secs = []
@@ -90,8 +96,7 @@ def build_rsrc(res):
     names = {(t, n) for t, n, _ in res}
     names_by_type = {t: sorted(n for (tt, n) in names if tt == t) for t in types}
     # layout: top dir | type dirs (variable size!) | name dirs | data entries | blobs
-    off_top = 0
-    off_typedirs = off_top + 16 + 8 * len(types)
+    off_typedirs = 16 + 8 * len(types)
     off_namedirs = off_typedirs + sum(16 + 8 * len(names_by_type[t]) for t in types)
     off_dataentries = off_namedirs + sum(
         16 + 8 * len([l for (tt, nn, l) in res if tt == t and nn == n])
@@ -112,7 +117,7 @@ def build_rsrc(res):
     dataentry_off = off_dataentries
     for t in types:
         top_entries.append((t, 0x80000000 | typedir_off))
-        tnames = sorted(n for (tt, n) in names if tt == t)
+        tnames = names_by_type[t]
         struct.pack_into("<IIHHHH", out, typedir_off, 0, 0, 0, 0, 0, len(tnames))
         for i, n in enumerate(tnames):
             struct.pack_into("<II", out, typedir_off + 16 + i * 8, n, 0x80000000 | namedir_off)
@@ -128,14 +133,20 @@ def build_rsrc(res):
                 dataentry_off += 16
             namedir_off += 16 + 8 * len(langs)
         typedir_off += 16 + 8 * len(tnames)
-    put_dir(off_top, top_entries)
+    put_dir(0, top_entries)
     return out, blob_rvas, off_dataentries
 
 
 def main():
+    if len(sys.argv) != 2:
+        sys.exit("Usage: python3 patch_sfx_manifest.py <sfx_file>")
     path = sys.argv[1]
-    d = bytearray(open(path, "rb").read())
+    with open(path, "rb") as f:
+        d = bytearray(f.read())
     res, meta = parse_resources(bytes(d))
+    roff, rsize = meta["rsrc_sec"][3], meta["rsrc_sec"][4]
+    if roff + rsize != len(d):
+        sys.exit("the resource section must be the last section and end at EOF")
     if any(t == 24 for t, _, _ in res):
         sys.exit("RT_MANIFEST already present; nothing to do")
     print(f"parsed {len(res)} existing resources")
@@ -144,11 +155,7 @@ def main():
     out, blob_rvas, de_start = build_rsrc(res)
     vaddr = meta["rsrc_sec"][1]
     # rewrite data-entry RVAs in the exact order build_rsrc wrote them
-    ordered = []
-    for t in sorted({x for x, _, _ in res}):
-        for n in sorted(y for (tt, y) in {(tt, nn) for tt, nn, _ in res} if tt == t):
-            for l in sorted(z for (tt, nn, z) in res if tt == t and nn == n):
-                ordered.append((t, n, l))
+    ordered = sorted(res)
     for i, key in enumerate(ordered):
         boff, blen = blob_rvas[key]
         struct.pack_into("<I", out, de_start + i * 16, vaddr + boff)
@@ -181,7 +188,8 @@ def main():
     backup = path + ".orig"
     if not os.path.exists(backup):
         shutil.copy2(path, backup)
-    open(path, "wb").write(bytes(newd))
+    with open(path, "wb") as f:
+        f.write(newd)
     print(f"patched {path}: .rsrc {meta['rsrc_sec'][2]} -> {new_size} bytes, "
           f"file {len(d)} -> {len(newd)} bytes, backup at {backup}")
 
