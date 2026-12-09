@@ -44,6 +44,7 @@ echo "fake codec" > "$G/Bin/wmaudsdk.dll"
 echo "obsolete runtime" > "$G/VC_redist.x64.exe"
 mkdir -p "$G/Redist"
 echo "obsolete runtime" > "$G/Redist/vc_redist.x86.exe"
+echo "keep this file" > "$G/Redist/VC_redist_notes.txt"
 
 ./7zz a -t7z -mx=5 tests/synthetic_game.7z "./build/synthetic/Ballance" > /dev/null
 echo "Created tests/synthetic_game.7z ($(stat -c %s tests/synthetic_game.7z) bytes)"

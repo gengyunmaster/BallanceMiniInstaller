@@ -207,7 +207,7 @@ find build/payload -mindepth 1 -printf '%P\n' | sort > build/payload-files.txt
   ../../7zz a -t7z -mx=9 -md=64m -ms=on -mqs=on -mfb=273 -mmt=1 \
     ../payload.7z @../payload-files.txt > /dev/null
 )
-ls -la build/payload.7z | awk '{printf "payload.7z: %d bytes (%.1f MB)\n", $5, $5/1048576}'
+ls -la build/payload.7z | awk '{printf "payload.7z: %d bytes (%.1f MiB)\n", $5, $5/1048576}'
 
 # ---------- S7 Assemble SFX ----------
 stage "S7 Assemble $OUT"
@@ -221,7 +221,7 @@ ExecuteParameters="//nologo run.vbs"
 EOF
 cat tools/sfx/7zSD.sfx build/config.txt build/payload.7z > "$OUT"
 chmod +x "$OUT"
-ls -la "$OUT" | awk '{printf "%s: %d bytes (%.1f MB)\n", $9, $5, $5/1048576}'
+ls -la "$OUT" | awk '{printf "%s: %d bytes (%.1f MiB)\n", $9, $5, $5/1048576}'
 
 # ---------- S8 Self-check: replay install and compare ----------
 stage "S8 Self-check"

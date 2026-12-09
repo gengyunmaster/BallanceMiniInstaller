@@ -1,6 +1,8 @@
 # ---- Real game data (copyrighted; NEVER commit) ----
 /Ballance.7z
 /Ballance/
+/original_installer/
+/reverse_engineering/work/
 
 # ---- Build products ----
 *.7z

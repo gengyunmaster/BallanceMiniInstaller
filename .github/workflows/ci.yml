@@ -10,8 +10,10 @@ jobs:
 
       - name: Static checks
         run: |
-          bash -n fetch_tools.sh build_installer.sh tests/make_synthetic_game.sh
-          python3 -m py_compile patch_sfx_manifest.py verify_replay.py
+          bash -n fetch_tools.sh build_installer.sh \
+            tests/make_synthetic_game.sh reverse_engineering/run_analysis.sh
+          python3 -m py_compile patch_sfx_manifest.py verify_replay.py \
+            reverse_engineering/*.py
 
       - name: Fetch toolchain
         run: ./fetch_tools.sh

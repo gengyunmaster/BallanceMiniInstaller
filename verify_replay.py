@@ -77,7 +77,9 @@ def sha1(p):
 
 is_bmp = lambda p: p.endswith(".bmp")
 is_wav = lambda p: p.endswith(".wav")
-is_vc = lambda p: os.path.basename(p).startswith("vc_redist")
+def is_vc(p):
+    name = os.path.basename(p)
+    return name.startswith("vc_redist.") and name.endswith(".exe")
 is_aux = lambda p: (p.startswith(("tools/", "install.bat", "run.vbs"))
                     or p.endswith((".webp", ".ogg")))
 
